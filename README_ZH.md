@@ -116,7 +116,7 @@ flowchart LR
 This fork adds a complete Arabic interface with a right-to-left layout, with Arabic as the default locale.
 Nothing was removed; the change is limited to the i18n and direction layers.
 
-- الترجمة الكاملة: `frontend/src/i18n/locales/ar/` (2,640 مفتاحًا)
+- الترجمة الكاملة: `frontend/src/i18n/locales/ar/` (2,641 مفتاحًا)
 - عكس التخطيط: `frontend/postcss-rtl-mirror.cjs` + `frontend/src/style.css`
 - مبدّل اللغة: `frontend/src/components/layout/LocaleSwitcher.vue`
 

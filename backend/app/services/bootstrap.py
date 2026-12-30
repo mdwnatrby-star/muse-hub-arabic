@@ -29,7 +29,7 @@ def ensure_general_channel(db: Session) -> None:
     existing = db.scalar(select(Channel.id).where(Channel.slug == "general"))
     if existing is not None:
         return
-    db.add(Channel(slug="general", name="#general", topic=""))
+    db.add(Channel(slug="general", name="#general", topic="默认频道"))
     db.commit()
 
 

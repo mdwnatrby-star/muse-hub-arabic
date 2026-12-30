@@ -25,7 +25,7 @@
 
 ### ما الذي تغيّر فعليًا؟
 
-الواجهة كلها معرَّبة (2,640 مفتاحًا في `ar` و`en-US` و`zh-CN` بمجموعات مفاتيح متطابقة)، والعربية هي اللغة الافتراضية، والاتجاه RTL. الملفات التي تختلف عن المشروع الأصلي:
+الواجهة كلها معرَّبة (2,641 مفتاحًا في `ar` و`en-US` و`zh-CN` بمجموعات مفاتيح متطابقة)، والعربية هي اللغة الافتراضية، والاتجاه RTL. الملفات التي تختلف عن المشروع الأصلي:
 
 | الملف | التغيير |
 | --- | --- |
@@ -39,14 +39,13 @@
 | `LoginView.vue` · `AppNavRail.vue` · `CommandPalette.vue` · `MobileMoreSheet.vue` · `SettingsDisplayTab.vue` · `ComposerSnippetsPopover.vue` | تمرير النصوص عبر الترجمة بدل النص الصيني المباشر |
 | `frontend/src/i18n/__tests__/i18n.spec.ts` | اختبارات مجموعة المفاتيح والقاموس العربي |
 | `frontend/public/manifest.json` | اسم ووصف عربيان و`lang: ar` |
-| `backend/app/services/playbook_catalog.py` | أدلة التعاون المدمجة (7 أدلة) بالعربية بدل الصينية، مع ترحيل أسماء الصفوف القديمة في مكانها |
-| `backend/app/services/bootstrap.py` | قناة `#general` الافتراضية بلا موضوع صيني |
+| `backend/app/services/playbook_catalog.py` · `backend/app/services/playbook_service.py` | أدلة التعاون المدمجة (7 أدلة) بالعربية بدل الصينية، مع ترحيل أسماء الصفوف القديمة في مكانها عند بدء التشغيل |
 | `backend/app/core/security_headers.py` | بصمة CSP مطابقة للسكربت المضمّن في `index.html` |
 | `backend/tests/test_api_hardening_polish.py` | تقسيم اختبار واحد تجاوز حد 50 سطرًا الذي يفرضه CI |
 | `deploy/docker-compose.yml` | يبني هذه النسخة بدل سحب صورة المشروع الأصلي |
 | `docs/screenshots/` · `README.md` · `README_AR.md` · `README_EN.md` · `README_ZH.md` | لقطات عربية ووثائق مطابقة للواقع |
 
-ما لم يتغيّر: المسارات والخدمات والنماذج والترحيلات في الخادم، ونظام المصادقة، والاختبارات الخلفية عدا الاختبار المقسوم أعلاه، وملف الترخيص.
+ما لم يتغيّر: مسارات الخادم ونماذجه وترحيلات المخطط والمصادقة، والاختبارات الخلفية عدا الاختبار المقسوم أعلاه، وملف الترخيص. التغيير الوحيد في البيانات هو إعادة تسمية صفوف الأدلة المدمجة القديمة في مكانها عند بدء التشغيل، في `backend/app/services/playbook_service.py`؛ لا جدول ولا عمود تغيّر. موضوع قناة `#general` الافتراضي كما في المنبع، ويُعرَّب عند العرض عبر `backendText.ts`.
 
 ### ما لا يزال صينيًا
 
@@ -98,9 +97,9 @@ cd backend && pytest -q                 # pytest
 
 **Base:** upstream `main` at commit `1576575` (12 commits after tag `v1.1.18`; `VERSION` is still `1.1.18`). The [`LICENSE`](./LICENSE) file is byte-identical to upstream's.
 
-**What actually changed.** The full UI translation lives in `frontend/src/i18n/locales/ar/` (2,640 keys, identical key sets across ar/zh-CN/en-US). Beyond that: `i18n/index.ts` (locale plumbing and `dirFor()`), `i18n/backendText.ts` (maps Chinese strings the backend returns), `style.css` plus a new `postcss-rtl-mirror.cjs` (RTL layout and icon mirroring), `index.html` (pre-paint language and direction, Arabic title), a new `LocaleSwitcher.vue`, six components switched from hard-coded Chinese to translation keys, `public/manifest.json`, the built-in playbooks in `backend/app/services/playbook_catalog.py` (Arabic, with an in-place migration of legacy rows), the seeded `#general` topic, the CSP hash in `backend/app/core/security_headers.py`, one backend test split to satisfy the 50-line CI gate, `deploy/docker-compose.yml` (builds this fork instead of pulling upstream's image), the docs screenshots, and these READMEs.
+**What actually changed.** The full UI translation lives in `frontend/src/i18n/locales/ar/` (2,641 keys, identical key sets across ar/zh-CN/en-US). Beyond that: `i18n/index.ts` (locale plumbing and `dirFor()`), `i18n/backendText.ts` (maps Chinese strings the backend returns), `style.css` plus a new `postcss-rtl-mirror.cjs` (RTL layout and icon mirroring), `index.html` (pre-paint language and direction, Arabic title), a new `LocaleSwitcher.vue`, six components switched from hard-coded Chinese to translation keys, `public/manifest.json`, the built-in playbooks in `backend/app/services/playbook_catalog.py` (Arabic) plus the in-place rename of upstream's legacy rows in `playbook_service.py`, the CSP hash in `backend/app/core/security_headers.py`, one backend test split to satisfy the 50-line CI gate, `deploy/docker-compose.yml` (builds this fork instead of pulling upstream's image), the docs screenshots, and these READMEs.
 
-**What did not change:** backend routes, models, services (except the three files listed), migrations, auth, and the backend test suite apart from that one split test.
+**What did not change:** backend routes, models, schema migrations, auth, and the backend test suite apart from that one split test. The only data change is the startup rename of upstream's Chinese built-in playbook rows in place; no table or column changed. The seeded `#general` topic is upstream's, localized at render time by `backendText.ts`.
 
 **Known limitation:** the backend is not localized. It stores Chinese status text; the UI translates the phrases it renders, and anything not covered appears in its original language. User-authored text is never rewritten.
 

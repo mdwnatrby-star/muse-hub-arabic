@@ -110,12 +110,12 @@ const onlineCount = computed(() => Math.max(0, Math.min(props.onlineMemberCount 
         class="hidden sm:flex h-8 px-2.5 rounded-xl pressable text-xs items-center gap-1 bg-[#F4F4F5] hover:bg-[#EAEAEF] text-[#111113]"
         @click="emit('openAddMember')"
       >
-        <UserPlus class="w-4 h-4 shrink-0" /><span class="hidden xl:inline">{{ $t('chat.0135') }}{{ channel.members.length ? ` ${channel.members.length}` : '' }}</span>
+        <UserPlus class="w-4 h-4 shrink-0" /><span class="hidden sm:inline">{{ $t('chat.0135') }}{{ channel.members.length ? ` ${channel.members.length}` : '' }}</span>
       </button>
       <button
         type="button"
         :title="$t('common.1688')"
-        class="hidden lg:flex w-10 h-10 sm:w-8 sm:h-8 rounded-xl pressable hover:bg-[#F4F4F5] hover:text-[#111113] items-center justify-center"
+        class="flex w-10 h-10 sm:w-8 sm:h-8 rounded-xl pressable hover:bg-[#F4F4F5] hover:text-[#111113] items-center justify-center"
         @click="emit('toggleDrawer')"
        :aria-label="$t('common.1688')">
         <PanelRight class="w-4 h-4" />

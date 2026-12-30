@@ -48,7 +48,7 @@ def _adopt_legacy_builtins(db: Session) -> None:
                                 {"name": legacy}).first()
         if legacy_row is None:
             continue
-        clash = db.execute(text("SELECT id FROM playbooks WHERE name = :name"),
+        clash = db.execute(text("SELECT id FROM playbooks WHERE name = :name AND builtin = 1"),
                            {"name": current}).first()
         if clash is None:
             db.execute(text("UPDATE playbooks SET name = :current WHERE id = :id"),
