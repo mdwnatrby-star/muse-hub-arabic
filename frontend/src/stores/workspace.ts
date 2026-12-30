@@ -1,0 +1,370 @@
+import { t as i18nText } from '@/i18n'
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { agentApi } from '@/api/agents'
+import { channelApi } from '@/api/channels'
+import { interactionApi } from '@/api/interactions'
+import { taskApi } from '@/api/tasks'
+import { useWsStore, type WsChannelEvent } from '@/stores/ws'
+import type {
+  AgentOut,
+  ChannelOut,
+  ContextBundleOut,
+  InteractionOut,
+  MessageOut,
+  MuseNativeTaskOut,
+  TaskOut,
+} from '@/types/muse'
+
+export interface ToastItem {
+  id: number
+  text: string
+  tone: 'info' | 'success' | 'error'
+}
+
+export const useWorkspaceStore = defineStore('workspace', () => {
+  const channels = ref<ChannelOut[]>([])
+  const agents = ref<AgentOut[]>([])
+  const activeChannelId = ref<number | null>(null)
+  const messages = ref<MessageOut[]>([])
+  const hasMoreMessages = ref(false)
+  const loadingOlderMessages = ref(false)
+  const loadingMessages = ref(false)
+  const initialLoading = ref(true)
+  const tasks = ref<TaskOut[]>([])
+  const museNativeTasks = ref<MuseNativeTaskOut[]>([])
+  const museNativeLoading = ref(false)
+  const interactions = ref<InteractionOut[]>([])
+  const contextBundle = ref<ContextBundleOut | null>(null)
+  const unreadByChannel = ref<Record<number, number>>({})
+  const lastPreviewByChannel = ref<Record<number, string>>({})
+  const toasts = ref<ToastItem[]>([])
+  const latestHandshakedAgentId = ref<number | null>(null)
+  let toastSeq = 0
+  const toastTimers = new Map<number, number>()
+  let lastToast: { text: string; tone: ToastItem['tone']; at: number; id: number } | null = null
+  let unsubWs: (() => void) | null = null
+  let unsubReconnect: (() => void) | null = null
+  let channelLoadSeq = 0
+  const messagesByChannel = new Map<number, { items: MessageOut[]; hasMore: boolean }>()
+
+  function notifyDesktop(title: string, body: string) {
+    if (typeof window === 'undefined' || !('Notification' in window)) return
+    if (document.visibilityState === 'visible') return
+    if (Notification.permission === 'granted') {
+      new Notification(title, { body: body.slice(0, 140) })
+    }
+  }
+
+  const activeChannel = computed(() => channels.value.find((c) => c.id === activeChannelId.value) || null)
+  const pendingInteractions = computed(() => interactions.value.filter((i) => i.status === 'pending'))
+  const totalUnread = computed(() => Object.values(unreadByChannel.value).reduce((a, b) => a + b, 0))
+  const onlineAgentCount = computed(
+    () => agents.value.filter((a) => !['offline', 'pending_handshake', 'auth_expired'].includes(a.status)).length,
+  )
+
+  function pushToast(text: string, tone: ToastItem['tone'] = 'info') {
+    const now = Date.now()
+    if (lastToast && lastToast.text === text && lastToast.tone === tone && now - lastToast.at < 1500 && toasts.value.some((t) => t.id === lastToast!.id)) {
+      lastToast.at = now
+      window.clearTimeout(toastTimers.get(lastToast.id))
+      toastTimers.set(lastToast.id, window.setTimeout(() => dismissToast(lastToast!.id), 3200))
+      return
+    }
+    const id = ++toastSeq
+    if (toasts.value.length >= 3) dismissToast(toasts.value[0].id)
+    toasts.value.push({ id, text, tone })
+    lastToast = { text, tone, at: now, id }
+    toastTimers.set(id, window.setTimeout(() => dismissToast(id), 3200))
+  }
+
+  function dismissToast(id: number) {
+    window.clearTimeout(toastTimers.get(id))
+    toasts.value = toasts.value.filter((t) => t.id !== id)
+    toastTimers.delete(id)
+    if (lastToast?.id === id) lastToast = null
+  }
+
+  async function refreshAll() {
+    const [chRes, agRes, interRes] = await Promise.allSettled([
+      channelApi.list(1, 100),
+      agentApi.list(1, 100),
+      interactionApi.list(undefined, undefined, 1, 100),
+    ])
+    if (chRes.status === 'fulfilled') channels.value = chRes.value.items
+    if (agRes.status === 'fulfilled') agents.value = agRes.value.items
+    if (interRes.status === 'fulfilled') interactions.value = interRes.value.items
+    useWsStore().syncSubscriptions(channels.value.map((c) => c.id))
+    if (!activeChannelId.value && channels.value.length > 0) {
+      const general = channels.value.find((c) => c.slug === 'general') || channels.value[0]
+      await selectChannel(general.id)
+    } else if (activeChannelId.value) {
+      await loadActiveChannelData(activeChannelId.value)
+    }
+    initialLoading.value = false
+  }
+
+  async function loadMuseNativeTasks(channelId?: number) {
+    const cid = channelId ?? activeChannelId.value ?? undefined
+    museNativeLoading.value = true
+    try {
+      const res = await taskApi.listMuseNative(cid)
+      if (!cid || cid === activeChannelId.value) museNativeTasks.value = res.items
+    } catch {
+      // ignore transient Meta sync errors
+    } finally {
+      museNativeLoading.value = false
+    }
+  }
+
+  async function loadActiveChannelData(channelId: number) {
+    const seq = ++channelLoadSeq
+    const isCurrent = () => seq === channelLoadSeq && channelId === activeChannelId.value
+    const msgPromise = channelApi.listMessages(channelId, 1, 60).then((res) => {
+      messagesByChannel.set(channelId, { items: res.items, hasMore: Boolean(res.has_more) })
+      const last = res.items[res.items.length - 1]
+      if (last) lastPreviewByChannel.value[channelId] = `${last.sender_name}: ${last.content}`
+      if (!isCurrent()) return
+      messages.value = res.items
+      hasMoreMessages.value = Boolean(res.has_more)
+      loadingMessages.value = false
+    }).catch(() => {
+      if (isCurrent()) loadingMessages.value = false
+    })
+    const taskPromise = taskApi.list(channelId, 1, 50).then((res) => {
+      if (isCurrent()) tasks.value = res.items
+    }).catch(() => {
+      if (isCurrent()) tasks.value = []
+    })
+    const ctxPromise = channelApi.getContext(channelId).then((res) => {
+      if (isCurrent()) contextBundle.value = res
+    }).catch(() => {
+      if (isCurrent()) contextBundle.value = null
+    })
+    const interPromise = interactionApi.list(undefined, undefined, 1, 100).then((res) => {
+      if (isCurrent()) interactions.value = res.items
+    }).catch(() => {})
+    loadMuseNativeTasks(channelId)
+    await Promise.allSettled([msgPromise, taskPromise, ctxPromise, interPromise])
+  }
+
+  async function loadOlderMessages(): Promise<number> {
+    if (!activeChannelId.value || !hasMoreMessages.value || loadingOlderMessages.value) return 0
+    const cid = activeChannelId.value
+    const oldestId = messages.value[0]?.id
+    if (!oldestId) return 0
+    loadingOlderMessages.value = true
+    try {
+      const res = await channelApi.listMessages(cid, 1, 50, undefined, oldestId)
+      if (cid !== activeChannelId.value) return 0
+      const existing = new Set(messages.value.map((m) => m.id))
+      const older = res.items.filter((m) => !existing.has(m.id))
+      if (older.length) messages.value = [...older, ...messages.value]
+      hasMoreMessages.value = Boolean(res.has_more)
+      messagesByChannel.set(cid, { items: messages.value, hasMore: hasMoreMessages.value })
+      return older.length
+    } finally {
+      loadingOlderMessages.value = false
+    }
+  }
+
+  async function selectChannel(channelId: number) {
+    const changed = activeChannelId.value !== channelId
+    activeChannelId.value = channelId
+    unreadByChannel.value[channelId] = 0
+    if (changed) {
+      const cached = messagesByChannel.get(channelId)
+      messages.value = cached ? [...cached.items] : []
+      hasMoreMessages.value = cached ? cached.hasMore : false
+      loadingMessages.value = !cached
+      tasks.value = []
+      contextBundle.value = null
+      museNativeTasks.value = []
+    }
+    useWsStore().subscribe(channelId)
+    await loadActiveChannelData(channelId)
+  }
+
+  function upsertMessage(channelId: number, msg: MessageOut) {
+    const cached = messagesByChannel.get(channelId)
+    if (!cached && channelId !== activeChannelId.value) return
+    const items = cached ? [...cached.items] : [...messages.value]
+    const idx = items.findIndex((m) => m.id === msg.id)
+    if (idx === -1) items.push(msg)
+    else items[idx] = msg
+    messagesByChannel.set(channelId, {
+      items,
+      hasMore: cached ? cached.hasMore : hasMoreMessages.value,
+    })
+    if (channelId === activeChannelId.value) messages.value = [...items]
+  }
+
+  function removeMessage(channelId: number, messageId: number) {
+    const cached = messagesByChannel.get(channelId)
+    if (cached) messagesByChannel.set(channelId, { ...cached, items: cached.items.filter((m) => m.id !== messageId) })
+    if (channelId === activeChannelId.value) messages.value = messages.value.filter((m) => m.id !== messageId)
+  }
+
+  function clearChannelMessages(channelId: number) {
+    const cached = messagesByChannel.get(channelId)
+    if (cached) messagesByChannel.set(channelId, { items: [], hasMore: false })
+    if (channelId === activeChannelId.value) {
+      messages.value = []
+      hasMoreMessages.value = false
+    }
+    delete lastPreviewByChannel.value[channelId]
+  }
+
+  function dropChannelCache(channelId: number) {
+    messagesByChannel.delete(channelId)
+  }
+
+  async function openDmWithAgent(agentId: number) {
+    const existing = channels.value.find((c) => c.channel_type === 'dm' && c.dm_agent_id === agentId)
+    if (existing) { await selectChannel(existing.id); return }
+    const ch = await channelApi.getOrCreateDm(agentId)
+    const idx = channels.value.findIndex((c) => c.id === ch.id)
+    if (idx === -1) channels.value.unshift(ch)
+    else channels.value[idx] = ch
+    await selectChannel(ch.id)
+  }
+
+  function handleWsEvent(ev: WsChannelEvent) {
+    const { channel_id: chId, kind, payload } = ev
+    if (kind === 'message.created') {
+      const msg = payload as unknown as MessageOut
+      lastPreviewByChannel.value[chId] = `${msg.sender_name}: ${msg.content}`
+      if (chId === activeChannelId.value) {
+        if (!messages.value.some((m) => m.id === msg.id)) {
+          messages.value.push(msg)
+          messagesByChannel.set(chId, { items: [...messages.value], hasMore: hasMoreMessages.value })
+        }
+      } else {
+        const cached = messagesByChannel.get(chId)
+        if (cached && !cached.items.some((m) => m.id === msg.id)) {
+          cached.items = [...cached.items, msg]
+        }
+        unreadByChannel.value[chId] = (unreadByChannel.value[chId] || 0) + 1
+      }
+      if (msg.msg_type === 'approval') {
+        interactionApi.list(undefined, undefined, 1, 100).then((r) => (interactions.value = r.items)).catch(() => {})
+        notifyDesktop(i18nText("common.10444", { "0": msg.sender_name }), msg.content)
+      } else if (msg.sender_type === 'agent' && msg.meta?.proactive_push) {
+        notifyDesktop(i18nText("common.10445", { "0": msg.sender_name }), msg.content)
+      }
+      return
+    }
+    if (kind === 'message.updated') {
+      const msg = payload as unknown as MessageOut
+      upsertMessage(chId, msg)
+      return
+    }
+    if (kind === 'message.deleted') {
+      const delId = Number(payload.id || payload.message_id)
+      removeMessage(chId, delId)
+      return
+    }
+    if (kind === 'channel.cleared') {
+      clearChannelMessages(chId)
+      return
+    }
+    if (kind === 'agent.handshaked') {
+      const id = Number(payload.id || payload.agent_id)
+      latestHandshakedAgentId.value = id
+      pushToast(i18nText("common.10446", { "0": String(payload.handle || '') }), 'success')
+      agentApi.list(1, 100).then((r) => (agents.value = r.items)).catch(() => {})
+      channelApi.list(1, 100).then((r) => (channels.value = r.items)).catch(() => {})
+      return
+    }
+    if (kind === 'agent.status') {
+      const id = Number(payload.agent_id || payload.id)
+      const target = agents.value.find((a) => a.id === id)
+      if (target) {
+        if (payload.status) target.status = String(payload.status) as AgentOut['status']
+        if ('current_step' in payload) target.current_step = (payload.current_step as string | null) ?? null
+        if (typeof payload.progress === 'number') target.progress = payload.progress
+        if ('current_task_id' in payload) target.current_task_id = (payload.current_task_id as number | null) ?? null
+      }
+      return
+    }
+    if (kind === 'task.updated' && chId === activeChannelId.value) {
+      taskApi.list(chId, 1, 50).then((r) => (tasks.value = r.items)).catch(() => {})
+      return
+    }
+    if (kind === 'muse.tasks.updated' && chId === activeChannelId.value) {
+      loadMuseNativeTasks(chId)
+      return
+    }
+    if (kind === 'context.updated' && chId === activeChannelId.value) {
+      channelApi.getContext(chId).then((ctx) => {
+        if (chId === activeChannelId.value) contextBundle.value = ctx
+      }).catch(() => {})
+      return
+    }
+    if (kind === 'channel.muted') {
+      const ch = channels.value.find((c) => c.id === chId)
+      if (ch) ch.is_muted = Boolean(payload.is_muted)
+      return
+    }
+    if (kind === 'member.updated' || kind === 'channel.updated') {
+      channelApi.list(1, 100).then((r) => {
+        channels.value = r.items
+      }).catch(() => {})
+      return
+    }
+    if (kind === 'interaction.resolved') {
+      interactionApi.list(undefined, undefined, 1, 100).then((r) => (interactions.value = r.items)).catch(() => {})
+      agentApi.list(1, 100).then((r) => (agents.value = r.items)).catch(() => {})
+    }
+  }
+
+  async function syncMissedOnReconnect() {
+    if (!activeChannelId.value) return
+    const lastId = messages.value[messages.value.length - 1]?.id
+    try {
+      const res = await channelApi.listMessages(activeChannelId.value, 1, 100, lastId)
+      for (const m of res.items) {
+        if (!messages.value.some((existing) => existing.id === m.id)) messages.value.push(m)
+      }
+      const inter = await interactionApi.list(undefined, undefined, 1, 100)
+      interactions.value = inter.items
+    } catch {
+      // ignore reconnect sync error
+    }
+  }
+
+  function bindRealtime(token: string) {
+    const ws = useWsStore()
+    if (unsubWs) unsubWs()
+    if (unsubReconnect) unsubReconnect()
+    unsubWs = ws.onEvent(handleWsEvent)
+    unsubReconnect = ws.onReconnect(() => syncMissedOnReconnect())
+    ws.connect(token)
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {})
+    }
+  }
+
+  function teardownRealtime() {
+    if (unsubWs) {
+      unsubWs()
+      unsubWs = null
+    }
+    if (unsubReconnect) {
+      unsubReconnect()
+      unsubReconnect = null
+    }
+    messagesByChannel.clear()
+    loadingMessages.value = false
+    useWsStore().disconnect(true)
+  }
+
+  return {
+    channels, agents, activeChannelId, activeChannel, messages, hasMoreMessages, loadingOlderMessages, loadingMessages, initialLoading,
+    tasks, museNativeTasks, museNativeLoading, interactions, contextBundle, unreadByChannel, lastPreviewByChannel,
+    toasts, latestHandshakedAgentId, pendingInteractions, totalUnread, onlineAgentCount, pushToast, refreshAll,
+    loadActiveChannelData, loadOlderMessages, loadMuseNativeTasks, selectChannel, openDmWithAgent, bindRealtime,
+    teardownRealtime, upsertMessage, removeMessage, clearChannelMessages, dropChannelCache,
+    handleWsEvent,
+  }
+})

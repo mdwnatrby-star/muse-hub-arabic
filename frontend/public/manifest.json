@@ -1,0 +1,19 @@
+{
+  "name": "Muse Hub · مساحة عمل متعددة الوكلاء",
+  "short_name": "Muse Hub",
+  "description": "منصة عربية لإدارة أسطول Muse عبر القنوات",
+  "lang": "ar",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#1B2336",
+  "background_color": "#1B2336",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
